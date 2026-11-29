@@ -1,5 +1,3 @@
-"""Measure peak Python memory of the CSV import with tracemalloc, for a small and a large file."""
-
 import os
 import tempfile
 import time
@@ -15,7 +13,7 @@ from leaves.sample_data import generate_employee_csv
 
 
 def wipe_employees():
-    """Raw DELETE: the ORM's cascade collector hits SQLite's variable limit at 100k rows."""
+    # raw DELETE - Django's cascade collector chokes on SQLite's variable limit past ~100k rows
     with connection.cursor() as cur:
         for model in (LeaveRequest, LeaveBalance, Employee):
             cur.execute(f"DELETE FROM {model._meta.db_table}")

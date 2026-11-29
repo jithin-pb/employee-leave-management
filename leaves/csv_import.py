@@ -1,13 +1,9 @@
-"""Memory-flat employee CSV import built from generators.
-
-Pipeline:   read_rows()  ->  validate  ->  batched()  ->  bulk_create
-                                  \\-> invalid rows streamed straight to the error file
-
-At any moment only ONE batch of rows is in memory, so a 1,000-row file and a
-1,000,000-row file use roughly the same peak memory.
-
-Expected columns: emp_code,name,email,department,is_manager,date_joined
-"""
+# Pipeline: read_rows() -> validate -> batched() -> bulk_create, with invalid
+# rows streamed straight to the error file. Only one batch is ever held in
+# memory at once, which is what keeps a 1k-row file and a 1M-row file close
+# in peak memory (see benchmark_import / WRITEUP.md).
+#
+# Expected columns: emp_code,name,email,department,is_manager,date_joined
 
 import csv
 import logging
@@ -36,7 +32,7 @@ class ImportStats:
 
 
 def read_rows(path):
-    """Generator: yield (line_number, row_dict) one at a time from the CSV."""
+    # yields (line_number, row_dict) one row at a time - never loads the whole file
     with open(path, newline="", encoding="utf-8") as fh:
         reader = csv.DictReader(fh)
         missing = set(REQUIRED_COLUMNS) - set(reader.fieldnames or [])
@@ -47,7 +43,7 @@ def read_rows(path):
 
 
 def batched(iterable, size):
-    """Generator: yield lists of up to ``size`` items (itertools.batched exists only on 3.12+)."""
+    # itertools.batched only showed up in 3.12, so rolling our own here
     it = iter(iterable)
     while chunk := list(islice(it, size)):
         yield chunk
@@ -90,7 +86,7 @@ def validate_row(row):
 
 
 def _clean_rows(rows, error_writer, stats):
-    """Generator: yield only valid rows; write invalid ones to the error file as we go."""
+    # yields only the valid rows; bad ones get written out immediately instead of collected
     for line_no, row in rows:
         stats.total += 1
         cleaned, error = validate_row(row)
@@ -103,7 +99,8 @@ def _clean_rows(rows, error_writer, stats):
 
 
 def _save_batch(batch, dept_cache, error_writer, stats):
-    # Duplicates: within this batch, and against rows already in the DB (one query per batch).
+    # check for dupes within the batch and against what's already in the DB -
+    # one query per batch rather than pulling every existing code into memory
     codes = {r["emp_code"] for r in batch}
     emails = {r["email"] for r in batch}
     existing_codes = set(Employee.objects.filter(emp_code__in=codes).values_list("emp_code", flat=True))
@@ -124,7 +121,7 @@ def _save_batch(batch, dept_cache, error_writer, stats):
         seen_emails.add(r["email"])
 
         dept_id = dept_cache.get(r["department"])
-        if dept_id is None:  # departments are few, so caching them is cheap
+        if dept_id is None:  # there are only ever a handful of departments
             dept_id = Department.objects.get_or_create(name=r["department"])[0].id
             dept_cache[r["department"]] = dept_id
         objs.append(Employee(emp_code=r["emp_code"], name=r["name"], email=r["email"],
@@ -137,7 +134,6 @@ def _save_batch(batch, dept_cache, error_writer, stats):
 
 
 def import_employees(csv_path, error_path, batch_size=1000):
-    """Import employees from ``csv_path``; invalid rows go to ``error_path``."""
     stats = ImportStats()
     dept_cache = {}
     with open(error_path, "w", newline="", encoding="utf-8") as err_fh:
@@ -146,6 +142,6 @@ def import_employees(csv_path, error_path, batch_size=1000):
         valid_rows = _clean_rows(read_rows(csv_path), error_writer, stats)
         for batch in batched(valid_rows, batch_size):
             _save_batch(batch, dept_cache, error_writer, stats)
-            reset_queries()  # with DEBUG=True Django keeps every SQL string; clear it per batch
+            reset_queries()  # Django's query log grows forever under DEBUG=True otherwise
     logger.info("Import done: %s", stats)
     return stats

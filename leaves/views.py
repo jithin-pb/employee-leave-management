@@ -22,16 +22,13 @@ def _current_employee(request):
 
 
 class LeaveRequestListCreateView(generics.ListCreateAPIView):
-    """GET: list (filtered + paginated). POST: apply for leave."""
-
+    # GET lists (filtered + paginated), POST applies for leave
     serializer_class = LeaveRequestSerializer
     filterset_class = LeaveRequestFilter
 
     def get_queryset(self):
         employee = _current_employee(self.request)
-        # select_related pulls employee, department and reviewer in the SAME query,
-        # so listing N rows costs a constant number of queries (no N+1).
-        qs = LeaveRequest.objects.select_related("employee__department", "reviewed_by")
+        qs = LeaveRequest.objects.select_related("employee__department", "reviewed_by")  # avoid N+1
         if employee.is_manager:
             return qs.filter(Q(employee=employee) | Q(employee__manager=employee))
         return qs.filter(employee=employee)
@@ -69,8 +66,7 @@ def reject_leave_view(request, pk):
 
 
 class _Echo:
-    """File-like object whose write() just returns the value, for csv.writer streaming."""
-
+    # fake file so csv.writer can be used with a StreamingHttpResponse
     def write(self, value):
         return value
 
@@ -80,11 +76,10 @@ EXPORT_HEADER = ["id", "emp_code", "employee", "department", "leave_type",
 
 
 def leave_report_rows(queryset):
-    """Generator: yields one CSV line at a time; never holds the full report in memory."""
+    # streams one line at a time instead of building the whole CSV in memory
     writer = csv.writer(_Echo())
     yield writer.writerow(EXPORT_HEADER)
-    # .values_list + .iterator(): no model instances, rows fetched from the DB in chunks.
-    rows = queryset.values_list(
+    rows = queryset.values_list(  # values_list + iterator(): skip building model instances
         "id", "employee__emp_code", "employee__name", "employee__department__name",
         "leave_type", "start_date", "end_date", "days", "status",
         "reviewed_by__name", "created_at",
@@ -103,7 +98,7 @@ def export_leave_report(request):
 
 
 def approved_days_by_department():
-    """{"HR": 12, "Sales": 8} — aggregated in SQL, shaped with a dict comprehension."""
+    # e.g. {"HR": 12, "Sales": 8}
     rows = (LeaveRequest.objects.filter(status=LeaveStatus.APPROVED)
             .values("employee__department__name")
             .annotate(total=Sum("days"))

@@ -12,38 +12,42 @@
 
 ## Key decisions
 
-**Transactional approval** (`leaves/services.py`). Inside `transaction.atomic()` the leave and
-its balance are locked with `select_for_update()`, the status is checked (must still be
-PENDING), the balance is checked, and both rows are saved. Any failure rolls back both — the
-test `test_approval_is_atomic_rolls_back_status_if_balance_update_fails` forces the balance
-save to crash and asserts the status stays PENDING. The email is queued with
-`transaction.on_commit`, so it is never sent for a rolled-back approval.
-(SQLite ignores `FOR UPDATE`; on PostgreSQL it prevents double approval races.)
+**Transactional approval** (`leaves/services.py`) - approving or rejecting happens inside a
+single `transaction.atomic()` block. Both the leave row and the balance row are grabbed with
+`select_for_update()`, the status gets re-checked (it has to still be PENDING), the balance
+gets checked, then both are saved. If anything in there blows up, both changes roll back
+together - `test_approval_is_atomic_rolls_back_status_if_balance_update_fails` forces the
+balance save to raise and checks the status is still PENDING afterwards. The email send is
+queued through `transaction.on_commit` so a rolled-back approval never fires one off.
+SQLite doesn't actually honour `FOR UPDATE`, but on Postgres this is what stops two managers
+racing to approve the same request.
 
-**Avoiding N+1.** The list view uses `select_related("employee__department", "reviewed_by")`;
-the export uses `values_list(...).iterator()`; the report aggregates in SQL. The test
-`test_list_has_no_n_plus_one` lists 30 rows within a fixed budget of 4 queries.
+**N+1.** List view uses `select_related("employee__department", "reviewed_by")`, the export
+uses `values_list(...).iterator()`, and the report is aggregated in SQL rather than in
+Python. `test_list_has_no_n_plus_one` pins the list endpoint to 4 queries for 30 rows.
 
-**Decorators.** `@manager_required` checks `request.user.employee.is_manager` and returns 401/403
-otherwise. `@retry(times, delay, exceptions, backoff)` retries only the listed exception
-types, sleeps between attempts and re-raises the last error. It wraps the SMTP send.
+**Decorators.** `@manager_required` checks `request.user.employee.is_manager`, 401 if not
+logged in, 403 if logged in but not a manager. `@retry(times, delay, exceptions, backoff)`
+only retries the exception types you pass in, sleeps between attempts, and re-raises on the
+last failure. The SMTP send is wrapped with it.
 
-**Email.** `smtplib` + `MIMEMultipart("alternative")` with an HTML part. Credentials come from
-`SMTP_*` environment variables. Sending happens in a `ThreadPoolExecutor` so the API response
-is not delayed. In production I would swap the thread pool for Celery/RQ so that queued
-emails survive a process restart.
+**Email.** Plain `smtplib` + `MIMEMultipart("alternative")` for the HTML part, credentials
+pulled from `SMTP_*` env vars. Sent from a `ThreadPoolExecutor` so the HTTP response doesn't
+wait on SMTP. If this were going to production I'd move the queue to Celery/RQ instead so a
+restart doesn't drop an in-flight email.
 
-**CSV import** (`leaves/csv_import.py`). A chain of generators:
-`read_rows()` → `_clean_rows()` (validates; streams bad rows straight to the error file) →
-`batched()` → `_save_batch()` (`bulk_create` per batch). Duplicate checks run one query per
-batch rather than loading every existing code into memory, and `reset_queries()` stops
-Django's DEBUG query log from growing.
+**CSV import** (`leaves/csv_import.py`) is a small generator pipeline:
+`read_rows()` → `_clean_rows()` (bad rows go straight to the error file, not kept around) →
+`batched()` → `_save_batch()` (one `bulk_create` per batch). Duplicate checks run once per
+batch instead of loading every existing emp_code/email into memory up front, and
+`reset_queries()` keeps Django's DEBUG query log from eating memory over a big import.
 
-**Streaming export.** `StreamingHttpResponse` over a generator that writes one CSV line at a
-time via a pseudo-buffer, so the report is never built in memory.
+**Streaming export** - a generator writes one CSV row at a time through a dummy
+file-like object, and `StreamingHttpResponse` streams that straight to the client, so the
+whole report is never held in memory at once.
 
-**Department report.** SQL `GROUP BY` + `SUM(days)` and then a dict comprehension:
-`{row["employee__department__name"]: row["total"] for row in rows}`.
+**Department report** is a SQL `GROUP BY` + `SUM(days)`, then shaped into the requested
+format with a dict comprehension: `{row["employee__department__name"]: row["total"] for row in rows}`.
 
 ## Memory results (tracemalloc)
 

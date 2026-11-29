@@ -1,9 +1,3 @@
-"""Django settings for the Employee Leave Management API.
-
-Everything environment-specific (secret key, debug, SMTP credentials) is read
-from environment variables so nothing sensitive lives in the repository.
-"""
-
 import os
 from pathlib import Path
 
@@ -82,7 +76,7 @@ REST_FRAMEWORK = {
     "DEFAULT_FILTER_BACKENDS": ["django_filters.rest_framework.DjangoFilterBackend"],
 }
 
-# --- Email (read from environment; see README) ---------------------------
+# Email - see README for how to set these
 SMTP_HOST = os.environ.get("SMTP_HOST", "")
 SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
 SMTP_USER = os.environ.get("SMTP_USER", "")

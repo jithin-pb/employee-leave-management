@@ -1,5 +1,3 @@
-"""Business logic kept out of the views so it is easy to test."""
-
 from django.db import transaction
 from django.utils import timezone
 
@@ -22,13 +20,9 @@ def _check_reviewer(leave, manager):
 
 
 def approve_leave(leave_id, manager, comment=""):
-    """Approve a request: update its status AND deduct the balance atomically.
-
-    Both rows are locked with SELECT ... FOR UPDATE (honoured on PostgreSQL/MySQL),
-    so two managers approving at the same time cannot double-deduct. If anything
-    fails inside the block, both changes are rolled back together.
-    """
-    from .emails import queue_status_email  # local import avoids a cycle
+    # select_for_update() locks both rows so two managers can't double-approve
+    # at the same time (SQLite doesn't honour the lock, but Postgres/MySQL do).
+    from .emails import queue_status_email  # imported here to dodge a circular import
 
     with transaction.atomic():
         leave = (LeaveRequest.objects.select_for_update()
@@ -55,7 +49,7 @@ def approve_leave(leave_id, manager, comment=""):
         balance.used_days += leave.days
         balance.save(update_fields=["used_days"])
 
-        # Only send the email once the transaction has actually committed.
+        # on_commit so we don't email someone whose approval just got rolled back
         transaction.on_commit(lambda: queue_status_email(leave.pk))
     return leave
 

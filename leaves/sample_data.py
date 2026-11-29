@@ -1,4 +1,5 @@
-"""Generate synthetic employee CSVs (with ~2% deliberately bad rows) for testing/benchmarks."""
+# Generates a synthetic employee CSV with ~2% deliberately bad rows, used by the
+# import tests and the benchmark_import / generate_employees_csv commands.
 
 import csv
 import random
@@ -13,7 +14,7 @@ def generate_employee_csv(path, rows, invalid_ratio=0.02, seed=42):
     with open(path, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(["emp_code", "name", "email", "department", "is_manager", "date_joined"])
-        for i in range(1, rows + 1):  # written row by row: generation is memory-flat too
+        for i in range(1, rows + 1):  # row by row so this stays memory-flat too
             code = f"E{i:07d}"
             row = [code, f"Employee {i}", f"emp{i}@example.com", rnd.choice(DEPARTMENTS),
                    "true" if i % 25 == 0 else "false",

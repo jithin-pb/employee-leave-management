@@ -1,5 +1,3 @@
-"""Custom decorators: @manager_required and @retry(times, delay)."""
-
 import functools
 import logging
 import time
@@ -11,13 +9,8 @@ logger = logging.getLogger(__name__)
 
 
 def manager_required(view_func):
-    """Allow the view only for authenticated users whose Employee.is_manager is True.
-
-    Works on DRF function-based views (the first argument is the request).
-    The resolved manager Employee is attached as ``request.employee`` so the
-    view does not need to look it up again.
-    """
-
+    # DRF function-based view, so request is always the first arg. Stash the
+    # resolved Employee on the request so the view doesn't look it up twice.
     @functools.wraps(view_func)
     def wrapper(request, *args, **kwargs):
         user = request.user
@@ -34,15 +27,7 @@ def manager_required(view_func):
 
 
 def retry(times=3, delay=1.0, exceptions=(Exception,), backoff=1.0):
-    """Retry the wrapped function up to ``times`` attempts in total.
-
-    :param times: total number of attempts (must be >= 1)
-    :param delay: seconds to wait before the next attempt
-    :param exceptions: tuple of exception types that trigger a retry
-    :param backoff: multiply the delay by this after each failure (1 = fixed delay)
-
-    The last exception is re-raised if every attempt fails.
-    """
+    """Retry up to `times` attempts total, re-raising the last error if none succeed."""
     if times < 1:
         raise ValueError("times must be >= 1")
 

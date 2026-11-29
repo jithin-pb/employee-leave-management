@@ -1,5 +1,3 @@
-"""HTML status emails sent with smtplib, in the background, with retries."""
-
 import logging
 import smtplib
 from concurrent.futures import ThreadPoolExecutor
@@ -14,8 +12,8 @@ from .models import LeaveRequest
 
 logger = logging.getLogger(__name__)
 
-# A small shared pool: the HTTP request returns immediately and the email is
-# sent by a worker thread. (For production you would use Celery/RQ instead.)
+# Small shared pool so the request thread doesn't block on SMTP. A real
+# deployment would hand this off to Celery/RQ instead so it survives restarts.
 _executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="email")
 
 
@@ -43,7 +41,6 @@ def build_status_email(leave):
 
 @retry(times=3, delay=2, exceptions=(smtplib.SMTPException, OSError), backoff=2)
 def send_html_email(to_addr, subject, html):
-    """Send one HTML email. Credentials come from environment variables via settings."""
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
     msg["From"] = settings.SMTP_FROM
@@ -61,7 +58,8 @@ def send_html_email(to_addr, subject, html):
 
 
 def send_status_email(leave_id):
-    """Runs in a worker thread. Never raises: failures are logged."""
+    # runs in a worker thread, so swallow everything after logging it - a
+    # background job dying silently (or crashing the thread) helps no one
     if not settings.SMTP_HOST:
         logger.info("SMTP_HOST not set; skipping email for leave %s", leave_id)
         return
@@ -69,7 +67,7 @@ def send_status_email(leave_id):
         leave = LeaveRequest.objects.select_related("employee", "reviewed_by").get(pk=leave_id)
         subject, html = build_status_email(leave)
         send_html_email(leave.employee.email, subject, html)
-    except Exception:  # noqa: BLE001 - background job must not crash silently
+    except Exception:
         logger.exception("Giving up on status email for leave %s", leave_id)
 
 

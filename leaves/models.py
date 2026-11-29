@@ -10,7 +10,7 @@ class Department(models.Model):
 
 
 class Employee(models.Model):
-    # Optional link to a login account. Imported employees may not have one yet.
+    # nullable because imported employees may not have a login account yet
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL, null=True, blank=True,
         on_delete=models.SET_NULL, related_name="employee",
@@ -45,7 +45,7 @@ class LeaveBalance(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["employee", "leave_type", "year"], name="uniq_balance"),
-            # Database-level guard: used can never exceed total, even under a race.
+            # belt-and-suspenders: used_days can't exceed total_days even if app code messes up
             models.CheckConstraint(
                 condition=models.Q(used_days__lte=models.F("total_days")), name="used_lte_total",
             ),
@@ -70,8 +70,7 @@ class LeaveRequest(models.Model):
     leave_type = models.CharField(max_length=10, choices=LeaveType.choices)
     start_date = models.DateField()
     end_date = models.DateField()
-    # Stored (not computed on the fly) so reports can SUM() it in the database.
-    days = models.PositiveIntegerField(editable=False)
+    days = models.PositiveIntegerField(editable=False)  # stored, not computed, so reports can SUM() in SQL
     reason = models.TextField(blank=True)
     status = models.CharField(
         max_length=10, choices=LeaveStatus.choices, default=LeaveStatus.PENDING, db_index=True,
